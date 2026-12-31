@@ -13,7 +13,7 @@ function dispose(group) {
 test('background trees share detailed tubular branches and folded leaves with the hero', () => {
   const forest=createForestEnvironment(()=>0);
   assert.equal(forest.children.length,3);
-  assert.equal(forest.children.reduce((sum,mesh)=>sum+mesh.count,0),72);
+  assert.equal(forest.children.reduce((sum,mesh)=>sum+mesh.count,0),144);
   const transform=new THREE.Matrix4(), scale=new THREE.Vector3(), position=new THREE.Vector3(), rotation=new THREE.Quaternion();
   for(const mesh of forest.children){
     assert.ok(mesh.geometry.getAttribute('position').count>1000);

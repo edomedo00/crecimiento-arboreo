@@ -27,18 +27,18 @@ export function createGardenScene(
   };
   const between = (a: number, b: number) => a + random() * (b - a);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(forestPalette.mist, 0.029);
+  scene.fog = new THREE.FogExp2(forestPalette.mist, 0.025);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'low-power' });
   renderer.setClearColor(forestPalette.sky);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
+  renderer.toneMappingExposure = 1.08;
   const camera = new THREE.PerspectiveCamera(43, 1, 0.1, 180);
-  scene.add(new THREE.HemisphereLight('#a4b493', '#1d2b1a', 1.85));
-  const sun = new THREE.DirectionalLight('#c7d0a1', 1.95);
+  scene.add(new THREE.HemisphereLight('#b7c4a0', '#293b20', 2.2));
+  const sun = new THREE.DirectionalLight('#deddb3', 2.25);
   sun.position.set(-7, 12, 6);
   scene.add(sun);
-  const fill = new THREE.DirectionalLight('#7b987b', 0.75);
+  const fill = new THREE.DirectionalLight('#91ab87', 0.85);
   fill.position.set(9, 5, -10);
   scene.add(fill);
   // A soft pool of canopy light keeps the edited tree readable without lighting the whole forest.
@@ -228,6 +228,26 @@ export function createGardenScene(
   scene.add(createForestEnvironment(groundHeight));
   scene.add(createMushrooms(groundHeight));
 
+  // Daylit canopy halos: broad, warm and translucent rather than nocturnal lamps.
+  const haloTexture = makeTexture(128, (ctx, size) => {
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(255,252,213,.8)');
+    gradient.addColorStop(.18, 'rgba(243,244,183,.48)');
+    gradient.addColorStop(.5, 'rgba(224,237,166,.15)');
+    gradient.addColorStop(1, 'rgba(224,237,166,0)');
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, size, size);
+  });
+  const halos: THREE.Sprite[] = [];
+  const haloPositions = [[-5, 3.6, -4], [5.8, 4.6, -7], [-9, 5.2, -12], [10, 3, -13],
+    [-3, 6.5, -10], [1.8, 4.4, -17], [-6, 1.6, -2], [7, 2, -4]];
+  for (const [i, position] of haloPositions.entries()) {
+    const material = new THREE.SpriteMaterial({ map: haloTexture, color: '#e5edbb', transparent: true,
+      opacity: .32, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const halo = new THREE.Sprite(material); halo.name = `daylight-halo-${i}`;
+    halo.position.set(position[0], position[1], position[2]);
+    halo.scale.setScalar(1.3 + (i % 3) * .45); scene.add(halo); halos.push(halo);
+  }
+
   const motesCount = 30;
   const motePositions = new Float32Array(motesCount * 3);
   for (let i = 0; i < motesCount; i++) { motePositions[i * 3] = between(-8, 8); motePositions[i * 3 + 1] = between(0.5, 7); motePositions[i * 3 + 2] = between(-7, 8); }
@@ -293,6 +313,7 @@ export function createGardenScene(
     camera.lookAt(targetX, targetY, 0);
     if (!reducedMotion) { windTime.value += dt; motes.rotation.y = Math.sin((now - started) / 20000) * 0.12; tree.rotation.z = Math.sin((now - started) / 3500) * 0.0025; }
     else tree.rotation.z = 0;
+    for (const [i, halo] of halos.entries()) halo.material.opacity = reducedMotion ? .32 : .29 + Math.sin(windTime.value * .45 + i * 1.7) * .045;
     const shadowScale = THREE.MathUtils.clamp(visibleHeight / (6.6 * treeSettings.height), 0.08, 1);
     shadow.scale.set(shadowScale * treeSettings.spread, shadowScale * treeSettings.spread, 1);
     shadowMaterial.opacity = 0.1 + shadowScale * 0.24;
@@ -320,6 +341,7 @@ export function createGardenScene(
       const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
       scene.traverse(object => {
         if (object instanceof THREE.InstancedMesh) object.dispose();
+        if (object instanceof THREE.Sprite) materials.add(object.material);
         if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
           geometries.add(object.geometry);
           for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);

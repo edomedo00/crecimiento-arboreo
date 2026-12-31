@@ -73,7 +73,6 @@ export function mountGarden(root: HTMLElement, journal: GardenJournalReader): vo
 
       <nav class="garden-dock" aria-label="Explorar el jardín">
         <button class="dock-item dock-current" type="button" id="garden-home" aria-label="Mi jardín" title="Mi jardín">${icon('sprout')}</button>
-        <span class="dock-divider" aria-hidden="true"></span>
         <button class="dock-item" type="button" id="open-calendar" aria-label="Calendario" title="Calendario">${icon('calendar')}</button>
         <button class="dock-item open-notebook" type="button" aria-label="Mi libreta" title="Mi libreta">${icon('book')}</button>
         <button class="dock-item" type="button" id="open-editor" aria-label="Árbol" title="Editar árbol" aria-expanded="false" aria-controls="tree-editor">${icon('tree')}</button>
@@ -82,7 +81,7 @@ export function mountGarden(root: HTMLElement, journal: GardenJournalReader): vo
     </main>
 
     <dialog class="calendar-dialog paper-dialog" id="calendar-dialog" aria-labelledby="calendar-heading"></dialog>
-    <dialog class="notebook-dialog paper-dialog" id="notebook-dialog" aria-labelledby="notebook-title"></dialog>
+    <dialog class="notebook-dialog paper-dialog" id="notebook-dialog" aria-label="Mi libreta"></dialog>
   `;
 
   const canvas = root.querySelector<HTMLCanvasElement>('#garden-canvas')!;
@@ -171,31 +170,26 @@ export function mountGarden(root: HTMLElement, journal: GardenJournalReader): vo
     calendarDialog.querySelector<HTMLButtonElement>(amount < 0 ? '#previous-month' : '#next-month')?.focus();
   }
 
-  function renderEmptyNotebook(): void {
+  function renderNotebook(memory?: GardenMemory): void {
+    const date = memory?.date ?? selectedDate;
+    // An empty day stays selected until the reader explicitly turns a page.
+    const olderIndex = memory ? notebookIndex + 1 : journal.memories.findIndex(entry => entry.date < date);
+    const newerIndex = memory ? notebookIndex - 1 : journal.memories.reduce((found, entry, index) => entry.date > date ? index : found, -1);
+    const hasOlder = olderIndex >= 0 && olderIndex < journal.memories.length;
+    const hasNewer = newerIndex >= 0 && newerIndex < journal.memories.length;
     notebookDialog.innerHTML = `
-      <div class="notebook-spine" aria-hidden="true"></div><div class="notebook-binding" aria-hidden="true">${'<i></i>'.repeat(7)}</div>
-      <div class="notebook-scroll"><header class="notebook-header"><span>${icon('book')} MI LIBRETA</span><button class="icon-button close-dialog" aria-label="Cerrar libreta">${icon('close')}</button></header>
-      <div class="notebook-page empty-notebook"><p class="notebook-date">${fullDate(selectedDate)}</p><div class="empty-entry-mark" aria-hidden="true">${icon('leaf')}</div><h2 id="notebook-title">Un día por escribir</h2><p>No hay entradas para este día.</p><span>Tu jardín sigue aquí, también en los días tranquilos.</span></div></div>`;
-    notebookDialog.querySelector('.close-dialog')!.addEventListener('click', () => closeDialog(notebookDialog));
-  }
-
-  function renderNotebook(memory: GardenMemory): void {
-    notebookDialog.innerHTML = `
-      <div class="notebook-spine" aria-hidden="true"></div><div class="notebook-binding" aria-hidden="true">${'<i></i>'.repeat(7)}</div>
       <div class="notebook-scroll">
-        <header class="notebook-header"><span>${icon('book')} MI LIBRETA</span><button class="icon-button close-dialog" aria-label="Cerrar libreta">${icon('close')}</button></header>
-        <div class="notebook-page">
-          <p class="notebook-date">${fullDate(memory.date)}</p>
-          <h2 id="notebook-title">${escape(memory.title)}</h2>
-          <div class="notebook-writing">${memory.text.split('\n\n').map(paragraph => `<p>${escape(paragraph)}</p>`).join('')}</div>
-          <figure class="notebook-photo"><span class="photo-tape" aria-hidden="true"></span><img src="${memory.photo}" alt="${escape(memory.photoAlt)}"></figure>
-          <span class="notebook-doodle" aria-hidden="true">${icon('leaf')}</span>
-        </div>
-        <footer class="notebook-footer"><span class="sample-note">Entrada e imagen de ejemplo</span><div class="notebook-pagination"><button class="icon-button" id="older-memory" aria-label="Ver recuerdo anterior" ${notebookIndex === journal.memories.length - 1 ? 'disabled' : ''}>${icon('arrow')}</button><span>${journal.memories.length - notebookIndex} <i>/</i> ${journal.memories.length}</span><button class="icon-button" id="newer-memory" aria-label="Ver recuerdo siguiente" ${notebookIndex === 0 ? 'disabled' : ''}>${icon('arrow', 'arrow-forward')}</button></div></footer>
+        <header class="notebook-header"><time class="notebook-date" datetime="${date}">${fullDate(date)}</time></header>
+        <div class="notebook-page"><div class="notebook-writing">${memory
+          ? memory.text.split('\n\n').map(paragraph => `<p>${escape(paragraph)}</p>`).join('')
+          : '<p>No hay entradas para este día.</p>'}</div></div>
+        <footer class="notebook-footer">
+          <button class="icon-button" id="older-memory" aria-label="Ver recuerdo anterior" ${hasOlder ? '' : 'disabled'}>${icon('arrow')}</button>
+          <button class="icon-button" id="newer-memory" aria-label="Ver recuerdo siguiente" ${hasNewer ? '' : 'disabled'}>${icon('arrow', 'arrow-forward')}</button>
+        </footer>
       </div>`;
-    notebookDialog.querySelector('.close-dialog')!.addEventListener('click', () => closeDialog(notebookDialog));
-    notebookDialog.querySelector('#older-memory')!.addEventListener('click', () => stepMemory(1));
-    notebookDialog.querySelector('#newer-memory')!.addEventListener('click', () => stepMemory(-1));
+    notebookDialog.querySelector('#older-memory')!.addEventListener('click', () => stepMemory(olderIndex - notebookIndex));
+    notebookDialog.querySelector('#newer-memory')!.addEventListener('click', () => stepMemory(newerIndex - notebookIndex));
   }
 
   function stepMemory(direction: number): void {
@@ -213,7 +207,7 @@ export function mountGarden(root: HTMLElement, journal: GardenJournalReader): vo
       notebookIndex = journal.memories.findIndex(memory => memory.id === matchingMemory.id);
       renderNotebook(matchingMemory);
     } else {
-      renderEmptyNotebook();
+      renderNotebook();
     }
     showDialog(notebookDialog);
   }

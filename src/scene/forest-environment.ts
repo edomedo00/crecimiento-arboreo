@@ -51,7 +51,7 @@ export function createForestEnvironment(groundHeight: (x: number, z: number) => 
   const forest = new THREE.Group(); forest.name = 'forest';
   const random = seededRandom(481516);
   const between = (a: number, b: number) => a + random() * (b - a);
-  const perVariant = 24;
+  const perVariant = 48;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
   const variants = Array.from({ length: 3 }, (_, i) => {
     const mesh = new THREE.InstancedMesh(makeForestPrototype(i), material, perVariant);

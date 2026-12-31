@@ -35,7 +35,7 @@ La semilla del árbol es `24681357`. Se usa una secuencia pseudoaleatoria indepe
 
 La misma semilla y los mismos parámetros reproducen la misma estructura en esta implementación. Cambiar la anchura, el alcance o la densidad sí cambia la estructura, aunque la semilla se conserve. Mover el tiempo, modificar las hojas o cambiar el color no vuelve a repartir puntos ni a ejecutar el generador.
 
-La semilla está definida en `src/scene/tree-settings.ts` y se muestra en el editor. No cambia al recargar, guardar o restablecer los controles.
+La semilla está definida en `src/scene/tree-settings.ts`. No cambia al recargar, guardar o restablecer los controles.
 
 ## Variables del editor
 
@@ -86,7 +86,7 @@ La compilación mantiene la advertencia de Vite sobre el tamaño del JavaScript 
 
 ## Ajustes visuales y cámara
 
-La cabecera con título y logotipo se retiró. La barra inferior contiene únicamente iconos, con nombres accesibles y ayudas al pasar el puntero. La barra y los controles superiores usan café oscuro sólido, iconos verde apagado y bordes redondeados. No utilizan sombras, reflejos ni degradados. El calendario, la libreta y el editor comparten superficies oscuras y planas.
+La cabecera con título y logotipo se retiró. La barra inferior contiene únicamente iconos, con nombres accesibles y ayudas al pasar el puntero. La barra y los controles superiores usan café oscuro sólido, iconos verde apagado, esquinas redondeadas y sin bordes. No utilizan sombras, reflejos ni degradados. El calendario, la libreta y el editor comparten superficies oscuras y planas.
 
 La cámara arranca a una distancia de referencia de 12,5 unidades, con límites de 4,8 a 15. Esto permite más acercamiento y restringe el alejamiento. La rueda tiene una respuesta menor y se normalizan las entradas por línea o página. El enfoque acompaña la altura visible del árbol, manteniendo el encuadre independiente del avance temporal. El pequeño claro alrededor del árbol se amplió para que la hierba no oculte el brote.
 
@@ -97,7 +97,7 @@ La suite contiene 21 pruebas. Entre ellas se comprueban la aceleración inicial,
 
 ## Entorno Bosque profundo
 
-`src/scene/forest-palette.ts` centraliza los seis colores elegidos. `src/scene/forest-environment.ts` crea 72 árboles de entorno a partir de tres prototipos Space Colonization. Cada prototipo utiliza las mismas ramas tubulares y hojas plegadas que el árbol principal y se reutiliza mediante instanciación. La semilla de distribución es 481516, con variantes de árbol reproducibles derivadas de ella. Se conserva un claro central de ocho unidades para esos árboles y un corredor abierto hacia la cámara, para no ocultar el árbol editable.
+`src/scene/forest-palette.ts` centraliza los seis colores elegidos. `src/scene/forest-environment.ts` crea 144 árboles de entorno a partir de tres prototipos Space Colonization. Cada prototipo utiliza las mismas ramas tubulares y hojas plegadas que el árbol principal y se reutiliza mediante instanciación. La semilla de distribución es 481516, con variantes de árbol reproducibles derivadas de ella. Se conserva un claro central de ocho unidades para esos árboles y un corredor abierto hacia la cámara, para no ocultar el árbol editable.
 
 La hierba se redujo y las flores claras se sustituyeron por 550 pequeños helechos. Una luz suave de claro permite distinguir el árbol central, mientras el bosque conserva la niebla y la atmósfera oscuras. Los árboles secundarios usan versiones con menor detalle del mismo generador del árbol editable. Los más cercanos tienen una escala entre 0,64 y 0,84 respecto a su modelo base. Los más lejanos tienen una escala entre 1,1 y 1,45 y se perciben más pequeños por la distancia. Su altura máxima queda por debajo de la de los antiguos árboles de entorno de hasta 16 unidades.
 
@@ -115,3 +115,14 @@ La dirección cromática se apoyó en esta [referencia visual de Kokiri Forest, 
 `src/scene/mushrooms.ts` añade doce hongos pequeños en seis parejas, con seis sombreros rojos y seis morados. Sus posiciones y tamaños son reproducibles, se apoyan en la altura del terreno y mantienen libre el brote central. Se retira parte de la hierba y los helechos de sus pequeñas zonas para que se distingan.
 
 `tests/forest-environment.test.mjs` comprueba la estructura y escala de los árboles de fondo, la repetibilidad de sus posiciones, la cantidad y colores de hongos y su contacto con el terreno. La suite completa incluye 21 pruebas.
+
+
+## Interfaz de madera y libreta simplificada
+
+Todos los controles, editor, calendario y libreta usan café madera oscuro con texto verde apagado. No hay bordes, separadores, relieves ni sombras en los componentes; se conserva el indicador de foco por teclado. Los renglones de la libreta son parte de su papel, no contornos de la interfaz.
+
+La libreta contiene únicamente fecha, texto y flechas de navegación entre recuerdos. Las fotografías, títulos de entrada, numeración y adornos dejaron de mostrarse. Escape o un toque fuera de la libreta la cierran. Abrir una fecha sin recuerdos conserva esa fecha y muestra «No hay entradas para este día»; las flechas permiten ir al recuerdo previo o siguiente más próximo. Los extremos desactivan la flecha correspondiente.
+
+El bosque tiene 144 árboles instanciados en tres variantes, con el claro central intacto. El ambiente y la luz de día aumentaron suavemente, y la niebla se redujo a 0,025. Ocho halos translúcidos verde dorado se distribuyen bajo la copa. Su respiración es lenta y se detiene con movimiento reducido; comparten una textura procedural y no necesitan posprocesado ni activos externos.
+
+Las alternativas tipográficas están en [docs/fuentes.md](docs/fuentes.md). Son propuestas: no se instalaron ni se aplicaron nuevas fuentes al sitio.
