@@ -1,14 +1,21 @@
 import * as THREE from 'three';
+import { defaultTreeSettings, readTreeSettings, type TreeSettings } from './tree-settings';
+import { createColonizedTree, type TreeStats } from './colonized-tree';
+import { DEFAULT_CAMERA_DISTANCE, wheelZoomDistance } from './camera-controls';
+import { forestPalette } from './forest-palette';
+import { createForestEnvironment } from './forest-environment';
+import { createMushrooms, nearMushroomPatch } from './mushrooms';
 
-export type PreviewStage = 'young' | 'growing' | 'mature';
 export interface GardenScene {
   dispose(): void;
-  setPreviewStage(stage: PreviewStage): void;
+  setGrowth(progress: number): void;
+  getTreeStats(): TreeStats;
+  setTreeSettings(settings: TreeSettings): void;
   setReducedMotion(value: boolean): void;
   resetView(): void;
 }
 
-/** Visual study only. The three silhouettes are art-direction previews, not a growth model. */
+/** Seeded Space Colonization with a replayable growth history and a separate landscape. */
 export function createGardenScene(
   canvas: HTMLCanvasElement,
   options: { onReady?: () => void } = {},
@@ -20,20 +27,26 @@ export function createGardenScene(
   };
   const between = (a: number, b: number) => a + random() * (b - a);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2('#cdd8be', 0.018);
+  scene.fog = new THREE.FogExp2(forestPalette.mist, 0.029);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'low-power' });
-  renderer.setClearColor('#e5e7c9');
+  renderer.setClearColor(forestPalette.sky);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = 0.98;
   const camera = new THREE.PerspectiveCamera(43, 1, 0.1, 180);
-  scene.add(new THREE.HemisphereLight('#e5ecd1', '#536d5a', 1.7));
-  const sun = new THREE.DirectionalLight('#fff0cf', 1.65);
+  scene.add(new THREE.HemisphereLight('#a4b493', '#1d2b1a', 1.85));
+  const sun = new THREE.DirectionalLight('#c7d0a1', 1.95);
   sun.position.set(-7, 12, 6);
   scene.add(sun);
-  const fill = new THREE.DirectionalLight('#b8c7d2', 0.5);
+  const fill = new THREE.DirectionalLight('#7b987b', 0.75);
   fill.position.set(9, 5, -10);
   scene.add(fill);
+  // A soft pool of canopy light keeps the edited tree readable without lighting the whole forest.
+  const clearingLight = new THREE.SpotLight('#d7d9aa', 260, 19, 0.62, 1, 2);
+  clearingLight.position.set(2, 9, 6);
+  clearingLight.target.position.set(0, 2.2, 0);
+  scene.add(clearingLight, clearingLight.target);
+
 
   const textures: THREE.Texture[] = [];
   const makeTexture = (size: number, draw: (ctx: CanvasRenderingContext2D, size: number) => void) => {
@@ -50,8 +63,8 @@ export function createGardenScene(
 
   // The sky is a quiet painted wash, with broad clouds rather than a photorealistic dome.
   const sky = new THREE.Mesh(new THREE.SphereGeometry(110, 32, 20), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    uniforms: { zenith: { value: new THREE.Color('#a9c2b5') }, horizon: { value: new THREE.Color('#f1e6bf') } },
+    side: THREE.BackSide, depthWrite: false, toneMapped: false,
+    uniforms: { zenith: { value: new THREE.Color(forestPalette.sky) }, horizon: { value: new THREE.Color(forestPalette.mist) } },
     vertexShader: 'varying vec3 vDirection; void main(){vDirection=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `varying vec3 vDirection; uniform vec3 zenith; uniform vec3 horizon;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -59,7 +72,9 @@ export function createGardenScene(
       void main(){vec3 d=normalize(vDirection);float h=smoothstep(-.03,.68,d.y);vec3 col=mix(horizon,zenith,h);
       float n=noise(d.xz*7.+d.y*9.)*.65+noise(d.xz*15.)*.35;
       float cloud=smoothstep(.46,.76,n)*smoothstep(.02,.35,d.y);
-      col=mix(col,vec3(.96,.945,.84),cloud*.43);gl_FragColor=vec4(col,1.);}`,
+      col=mix(col,vec3(.023,.048,.032),cloud*.24);gl_FragColor=vec4(col,1.);
+      #include <colorspace_fragment>
+      }`,
   }));
   scene.add(sky);
 
@@ -72,7 +87,7 @@ export function createGardenScene(
   for (let i = 0; i < groundPositions.count; i++) {
     const x = groundPositions.getX(i), z = groundPositions.getZ(i);
     groundPositions.setY(i, groundHeight(x, z) - 0.025);
-    shade.setHSL(0.25 + between(-0.025, 0.025), 0.25 + random() * 0.1, 0.22 + random() * 0.1);
+    shade.set(forestPalette.ground).offsetHSL(between(-0.015, 0.015), between(-0.025, 0.025), between(-0.018, 0.018));
     shade.toArray(groundColors, i * 3);
   }
   groundGeometry.setAttribute('color', new THREE.BufferAttribute(groundColors, 3));
@@ -80,7 +95,7 @@ export function createGardenScene(
   scene.add(new THREE.Mesh(groundGeometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
 
   // Layered irregular ridges, each lighter with distance.
-  const hillColors = ['#91a79a', '#9db3a6', '#b7c7b6', '#cbd1b7'];
+  const hillColors = ['#16291e', '#1a3024', '#1e3429', '#20372c'];
   for (let layer = 3; layer >= 0; layer--) {
     const points: number[] = [];
     const indices: number[] = [];
@@ -111,7 +126,7 @@ export function createGardenScene(
     dummy.position.set(x, groundHeight(x, z) + 0.025, z);
     dummy.scale.set(between(3, 8), 1, between(2, 6)); dummy.rotation.y = random() * Math.PI;
     dummy.updateMatrix(); patches.setMatrixAt(i, dummy.matrix);
-    patches.setColorAt(i, new THREE.Color(['#c6c17d', '#94a56a', '#b4b58c', '#748b78'][i % 4]));
+    patches.setColorAt(i, new THREE.Color(['#293a26', '#263820', '#323b28', '#223325'][i % 4]));
   }
   scene.add(patches);
 
@@ -132,7 +147,7 @@ export function createGardenScene(
   }
   const pathGeometry = new THREE.BufferGeometry();
   pathGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pathVertices, 3)); pathGeometry.setIndex(pathIndices); pathGeometry.computeVertexNormals();
-  scene.add(new THREE.Mesh(pathGeometry, new THREE.MeshStandardMaterial({ color: '#c6b99a', roughness: 1, side: THREE.DoubleSide })));
+  scene.add(new THREE.Mesh(pathGeometry, new THREE.MeshStandardMaterial({ color: '#3b3929', roughness: 1, side: THREE.DoubleSide })));
   const distanceFromPath = (x: number, z: number) => {
     let d = 100;
     for (let k = 0; k < 30; k++) { const p = pathCurve.getPoint(k / 29); d = Math.min(d, Math.hypot(p.x - x, p.z - z)); }
@@ -143,47 +158,50 @@ export function createGardenScene(
   const grassGeometry = new THREE.BufferGeometry();
   grassGeometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.045, 0, 0, 0.045, 0, 0, -0.022, 0.26, 0.015, 0.022, 0.26, 0.015, 0.055, 0.52, 0.045], 3));
   grassGeometry.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4]); grassGeometry.computeVertexNormals();
-  const grassMaterial = new THREE.MeshStandardMaterial({ color: '#9ba971', roughness: 1, side: THREE.DoubleSide });
+  const grassMaterial = new THREE.MeshStandardMaterial({ color: '#485b37', roughness: 1, side: THREE.DoubleSide });
   grassMaterial.onBeforeCompile = shader => {
     shader.uniforms.uWindTime = windTime;
     shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       transformed.x += sin(uWindTime * .75 + instanceMatrix[3].x * .7 + instanceMatrix[3].z * .4) * position.y * position.y * .26;`);
   };
-  const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, 7800);
+  const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, 4200);
   let bladeCount = 0;
-  for (let i = 0; i < 10000 && bladeCount < 7800; i++) {
+  for (let i = 0; i < 10000 && bladeCount < 4200; i++) {
     const x = between(-27, 27), z = between(-28, 14);
-    if (distanceFromPath(x, z) < 1.02 || Math.hypot(x, z) < 0.85) continue;
+    if (distanceFromPath(x, z) < 1.02 || Math.hypot(x, z) < 2.1 || nearMushroomPatch(x, z, 0.65)) continue;
     dummy.position.set(x, groundHeight(x, z), z); dummy.rotation.set(0, random() * Math.PI * 2, between(-0.15, 0.15));
-    const h = between(0.45, 1.45); dummy.scale.set(between(0.7, 1.6), h, 1);
+    const h = between(0.25, 0.65); dummy.scale.set(between(0.7, 1.6), h, 1);
     dummy.updateMatrix(); grass.setMatrixAt(bladeCount, dummy.matrix);
-    shade.setHSL(between(0.22, 0.3), between(0.23, 0.4), between(0.24, 0.43)); grass.setColorAt(bladeCount++, shade);
+    shade.setHSL(between(0.24, 0.31), between(0.15, 0.28), between(0.2, 0.32)); grass.setColorAt(bladeCount++, shade);
   }
   grass.count = bladeCount; grass.instanceMatrix.needsUpdate = true; scene.add(grass);
 
-  const flowerTexture = makeTexture(64, (ctx, s) => {
-    ctx.translate(s / 2, s / 2); ctx.fillStyle = '#fff';
-    for (let i = 0; i < 5; i++) {
-      const angle = i * Math.PI * 2 / 5;
-      ctx.beginPath(); ctx.ellipse(Math.cos(angle) * 10, Math.sin(angle) * 10, 11, 7, angle, 0, Math.PI * 2); ctx.fill();
+  // Low ferns replace the bright meadow flowers beneath the forest canopy.
+  const fernPositions: number[] = [];
+  for (let f = 0; f < 3; f++) {
+    const angle = f * Math.PI * 2 / 3, dx = Math.cos(angle), dz = Math.sin(angle);
+    for (let k = 1; k <= 6; k++) {
+      const t = k / 7, y = Math.sin(t * Math.PI * 0.7) * 0.55, reach = t * 0.45;
+      const width = Math.sin(t * Math.PI) * 0.16;
+      for (const side of [-1, 1]) {
+        fernPositions.push(dx * reach, y, dz * reach,
+          dx * (reach - 0.075) - dz * width * side, y + 0.035, dz * (reach - 0.075) + dx * width * side,
+          dx * (reach + 0.07), y + 0.025, dz * (reach + 0.07));
+      }
     }
-    ctx.fillStyle = '#c7a55a'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
-  });
-  const flowerGeometry = new THREE.PlaneGeometry(0.26, 0.26);
-  const flowerMaterial = new THREE.MeshBasicMaterial({ map: flowerTexture, transparent: true, alphaTest: 0.15, side: THREE.DoubleSide, fog: true });
-  const flowers = new THREE.InstancedMesh(flowerGeometry, flowerMaterial, 1250);
-  const flowerColors = ['#e6d9a0', '#f0d8b4', '#b8bfd1', '#bac6dd', '#dab8b6', '#e8e4c5'];
-  let flowerCount = 0;
-  for (let i = 0; i < 2000 && flowerCount < 1250; i++) {
-    const x = between(-18, 18), z = between(-16, 12);
-    const patch = Math.sin(x * 0.7) * Math.cos(z * 0.55);
-    if (patch < -0.05 || distanceFromPath(x, z) < 1.1 || Math.hypot(x, z) < 1.25) continue;
-    dummy.position.set(x, groundHeight(x, z) + between(0.16, 0.48), z); dummy.rotation.set(-0.2, random() * Math.PI * 2, between(-0.4, 0.4));
-    dummy.scale.setScalar(between(0.5, 1.25)); dummy.updateMatrix(); flowers.setMatrixAt(flowerCount, dummy.matrix);
-    flowers.setColorAt(flowerCount++, new THREE.Color(flowerColors[Math.floor(random() * flowerColors.length)]));
   }
-  flowers.count = flowerCount; scene.add(flowers);
+  const fernGeometry = new THREE.BufferGeometry();
+  fernGeometry.setAttribute('position', new THREE.Float32BufferAttribute(fernPositions, 3)); fernGeometry.computeVertexNormals();
+  const ferns = new THREE.InstancedMesh(fernGeometry, new THREE.MeshStandardMaterial({ color: forestPalette.foliage, side: THREE.DoubleSide, roughness: 1 }), 550);
+  let fernCount = 0;
+  for (let attempt = 0; attempt < 2000 && fernCount < 550; attempt++) {
+    const x = between(-22, 22), z = between(-25, 12);
+    if (Math.hypot(x, z) < 2.4 || distanceFromPath(x, z) < 1.15 || nearMushroomPatch(x, z, 0.9)) continue;
+    dummy.position.set(x, groundHeight(x, z), z); dummy.rotation.set(0, random() * Math.PI * 2, 0);
+    dummy.scale.setScalar(between(0.6, 1.2)); dummy.updateMatrix(); ferns.setMatrixAt(fernCount++, dummy.matrix);
+  }
+  ferns.count = fernCount; scene.add(ferns);
 
   const rockGeometry = new THREE.DodecahedronGeometry(1, 0);
   const rockMaterial = new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true });
@@ -193,136 +211,35 @@ export function createGardenScene(
     const x = p.x + side * between(1.2, 1.6), z = p.z + between(-0.5, 0.5);
     dummy.position.set(x, groundHeight(x, z) + 0.03, z); dummy.rotation.set(random(), random(), random());
     dummy.scale.set(between(0.13, 0.32), between(0.1, 0.2), between(0.1, 0.28)); dummy.updateMatrix(); rocks.setMatrixAt(i, dummy.matrix);
-    rocks.setColorAt(i, new THREE.Color(['#a69e88', '#bbb49d', '#8d9683'][i % 3]));
+    rocks.setColorAt(i, new THREE.Color(['#454936', '#4d503e', '#3d4735'][i % 3]));
   }
   scene.add(rocks);
 
   // Soft translucent pools ground the tree without costly real-time shadow maps.
-  const shadowMaterial = new THREE.MeshBasicMaterial({ map: washTexture, color: '#435b48', transparent: true, opacity: 0.34, depthWrite: false });
+  const shadowMaterial = new THREE.MeshBasicMaterial({ map: washTexture, color: '#081410', transparent: true, opacity: 0.34, depthWrite: false });
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), shadowMaterial);
   shadow.rotation.x = -Math.PI / 2; shadow.rotation.z = -0.4; shadow.position.set(0.5, 0.055, 0.2); scene.add(shadow);
 
-  const tree = new THREE.Group();
+  let treeSettings: TreeSettings = { ...defaultTreeSettings };
+  let growth = 1;
+  const colonized = createColonizedTree(treeSettings);
+  const tree = colonized.group;
   tree.position.y = groundHeight(0, 0); scene.add(tree);
-  const bark = new THREE.MeshStandardMaterial({ color: '#8f7654', roughness: 1 });
-  const barkLight = new THREE.MeshStandardMaterial({ color: '#a38a62', roughness: 1 });
-  const branch = (coordinates: number[][], radius: number, endRadius: number, material = bark) => {
-    const curve = new THREE.CatmullRomCurve3(coordinates.map(p => new THREE.Vector3(p[0], p[1], p[2])));
-    const geometry = new THREE.TubeGeometry(curve, Math.max(10, coordinates.length * 5), radius, 7, false);
-    const positions = geometry.attributes.position;
-    for (let i = 0; i < positions.count; i++) {
-      const segment = Math.floor(i / 8), t = segment / (geometry.parameters.tubularSegments);
-      const center = curve.getPointAt(t), r = THREE.MathUtils.lerp(1, endRadius / radius, t);
-      positions.setXYZ(i, center.x + (positions.getX(i) - center.x) * r, center.y + (positions.getY(i) - center.y) * r, center.z + (positions.getZ(i) - center.z) * r);
-    }
-    geometry.computeVertexNormals(); tree.add(new THREE.Mesh(geometry, material));
-  };
-  branch([[0, 0, 0], [-0.15, 0.8, 0.06], [0.05, 1.8, -0.05], [-0.15, 2.6, 0.05], [0.15, 3.4, 0], [0.36, 4.5, -0.1], [0.12, 5.5, 0.05]], 0.24, 0.045);
-  const tips: THREE.Vector3[] = [];
-  const limbs = [
-    [[0, 1.8, 0], [-0.65, 2.5, 0.1], [-1.5, 3.1, 0.2], [-2.5, 3.5, 0.35]],
-    [[-0.1, 2.3, 0], [0.7, 2.8, 0.15], [1.5, 3.1, 0.3], [2.6, 3.6, 0.15]],
-    [[0, 2.7, 0], [-0.6, 3.3, 0.6], [-1, 4, 1.2], [-1.7, 4.35, 1.6]],
-    [[0.05, 2.7, 0], [0.4, 3.2, -0.6], [1, 3.7, -1.25], [1.8, 4.1, -1.65]],
-    [[0.12, 3.3, 0], [-0.5, 4, -0.3], [-1.05, 4.8, -0.7], [-1.6, 5.1, -0.85]],
-    [[0.3, 4, 0], [1, 4.4, 0.25], [1.65, 4.8, 0.8], [2, 5.15, 1]],
-    [[0.2, 4.5, -0.1], [-0.2, 5, 0.2], [-0.5, 5.7, 0.3], [-0.7, 6, 0.35]],
-    [[0.3, 4.5, 0], [0.75, 5, -0.4], [1, 5.7, -0.65]],
-  ];
-  limbs.forEach((limb, i) => {
-    branch(limb, i < 4 ? 0.13 : 0.085, 0.025, i % 3 === 0 ? barkLight : bark);
-    const tip = limb[limb.length - 1]; tips.push(new THREE.Vector3(...tip as [number, number, number]));
-    for (let j = 0; j < 3; j++) {
-      const start = limb[Math.min(2, limb.length - 2)];
-      const end = [tip[0] + between(-0.7, 0.7), tip[1] + between(0.3, 1), tip[2] + between(-0.65, 0.65)];
-      branch([start, [(start[0] + end[0]) / 2, end[1] - 0.25, (start[2] + end[2]) / 2], end], 0.045, 0.008);
-      tips.push(new THREE.Vector3(...end as [number, number, number]));
-    }
-  });
-  // Root flares are visible where the tree meets the clearing.
-  for (let i = 0; i < 5; i++) {
-    const a = i * Math.PI * 0.4;
-    branch([[0, 0.38, 0], [Math.cos(a) * 0.27, 0.08, Math.sin(a) * 0.27], [Math.cos(a) * 0.7, 0.02, Math.sin(a) * 0.7]], 0.09, 0.015);
-  }
+  scene.add(createForestEnvironment(groundHeight));
+  scene.add(createMushrooms(groundHeight));
 
-  const leafTexture = makeTexture(128, (ctx, s) => {
-    for (let i = 0; i < 90; i++) {
-      const a = random() * Math.PI * 2, r = Math.sqrt(random()) * s * 0.37;
-      ctx.fillStyle = `rgba(255,255,255,${between(0.25, 0.7)})`;
-      ctx.beginPath(); ctx.ellipse(s / 2 + Math.cos(a) * r, s / 2 + Math.sin(a) * r, between(5, 13), between(2, 6), random() * Math.PI, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-  const foliagePaint = makeTexture(256, (ctx, s) => {
-    ctx.fillStyle = '#b8c49e'; ctx.fillRect(0, 0, s, s);
-    // Broad overlapping daubs break up the solid crowns, followed by short leaf-shaped strokes.
-    for (let i = 0; i < 210; i++) {
-      ctx.globalAlpha = between(0.08, 0.24);
-      ctx.fillStyle = ['#607c61', '#d5ce9c', '#839c74', '#d8d7b0', '#9caf8b'][i % 5];
-      ctx.beginPath(); ctx.ellipse(random() * s, random() * s, between(8, 38), between(3, 18), between(-0.8, 0.8), 0, Math.PI * 2); ctx.fill();
-    }
-    for (let i = 0; i < 480; i++) {
-      ctx.globalAlpha = between(0.1, 0.32);
-      ctx.fillStyle = i % 3 ? '#d1d4ac' : '#56725a';
-      ctx.beginPath(); ctx.ellipse(random() * s, random() * s, between(2, 8), between(1, 3), random() * Math.PI, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  });
-  const foliageGeometry = new THREE.IcosahedronGeometry(1, 2);
-  const crownVertices = foliageGeometry.attributes.position;
-  for (let i = 0; i < crownVertices.count; i++) {
-    const x = crownVertices.getX(i), y = crownVertices.getY(i), z = crownVertices.getZ(i);
-    const r = 1 + Math.sin(x * 11 + y * 7) * Math.cos(z * 9 + y * 6) * 0.065;
-    crownVertices.setXYZ(i, x * r, y * r, z * r);
-  }
-  foliageGeometry.computeVertexNormals();
-  const foliageMaterial = new THREE.MeshStandardMaterial({ map: foliagePaint, roughness: 1, flatShading: false });
-  const foliage = new THREE.InstancedMesh(foliageGeometry, foliageMaterial, tips.length * 5);
-  const leafyPlanes = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.9, 0.75), new THREE.MeshStandardMaterial({ map: leafTexture, alphaTest: 0.2, transparent: false, side: THREE.DoubleSide, roughness: 1 }), tips.length * 9);
-  let leafIndex = 0, planeIndex = 0;
-  for (const tip of tips) {
-    for (let i = 0; i < 5; i++) {
-      dummy.position.copy(tip).add(new THREE.Vector3(between(-0.55, 0.55), between(-0.1, 0.5), between(-0.5, 0.5)));
-      dummy.rotation.set(random(), random(), random());
-      dummy.scale.set(between(0.45, 0.85), between(0.3, 0.6), between(0.45, 0.8));
-      dummy.updateMatrix(); foliage.setMatrixAt(leafIndex, dummy.matrix);
-      shade.setHSL(between(0.22, 0.29), between(0.31, 0.46), between(0.22, 0.36)); foliage.setColorAt(leafIndex++, shade);
-    }
-    for (let i = 0; i < 9; i++) {
-      dummy.position.copy(tip).add(new THREE.Vector3(between(-0.95, 0.95), between(-0.35, 0.8), between(-0.85, 0.85)));
-      dummy.rotation.set(between(-0.6, 0.6), random() * Math.PI * 2, between(-0.9, 0.9)); dummy.scale.setScalar(between(0.6, 1.1));
-      dummy.updateMatrix(); leafyPlanes.setMatrixAt(planeIndex, dummy.matrix);
-      shade.setHSL(between(0.21, 0.29), between(0.3, 0.45), between(0.28, 0.43)); leafyPlanes.setColorAt(planeIndex++, shade);
-    }
-  }
-  tree.add(foliage, leafyPlanes);
-
-  // A few distant trees give the clearing a botanical-garden scale without enclosing it.
-  const distantTrunkGeometry = new THREE.CylinderGeometry(0.09, 0.16, 2.5, 5);
-  const distantTrunkMaterial = new THREE.MeshStandardMaterial({ color: '#8e8a6d', roughness: 1 });
-  const distantFoliageMaterial = new THREE.MeshStandardMaterial({ color: '#899b7f', roughness: 1 });
-  for (const [x, z, size] of [[-12, -16, 1.1], [11, -22, 1.4], [-20, -26, 1.7], [20, -29, 1.3], [-7, -31, 1.1]]) {
-    const g = new THREE.Group(); g.position.set(x, groundHeight(x, z), z); g.scale.setScalar(size);
-    const trunk = new THREE.Mesh(distantTrunkGeometry, distantTrunkMaterial); trunk.position.y = 1.2; g.add(trunk);
-    for (let i = 0; i < 5; i++) {
-      const crown = new THREE.Mesh(foliageGeometry, distantFoliageMaterial);
-      crown.position.set(between(-1.2, 1.2), between(2.3, 3.5), between(-0.7, 0.7)); crown.scale.set(between(1, 1.6), between(0.7, 1.2), between(0.8, 1.4)); g.add(crown);
-    }
-    scene.add(g);
-  }
-
-  const motesCount = 45;
+  const motesCount = 30;
   const motePositions = new Float32Array(motesCount * 3);
   for (let i = 0; i < motesCount; i++) { motePositions[i * 3] = between(-8, 8); motePositions[i * 3 + 1] = between(0.5, 7); motePositions[i * 3 + 2] = between(-7, 8); }
   const moteGeometry = new THREE.BufferGeometry(); moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-  const motes = new THREE.Points(moteGeometry, new THREE.PointsMaterial({ color: '#fff3bf', size: 0.035, transparent: true, opacity: 0.65, depthWrite: false })); scene.add(motes);
+  const motes = new THREE.Points(moteGeometry, new THREE.PointsMaterial({ color: '#95a563', size: 0.025, transparent: true, opacity: 0.4, depthWrite: false })); scene.add(motes);
 
   let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let disposed = false, frame = 0, width = 0, height = 0;
   let angle = 0.1, targetAngle = 0.1, elevation = 0, targetElevation = 0;
-  let distance = 16.5, targetDistance = 16.5;
+  let distance = DEFAULT_CAMERA_DISTANCE, targetDistance = DEFAULT_CAMERA_DISTANCE;
+  let focusY = 3.1;
   let pointer: { id: number; x: number; y: number } | null = null;
-  let stageScale = 0.88, currentScale = 0.88;
-  tree.scale.setScalar(currentScale);
   const resize = () => {
     const rect = canvas.getBoundingClientRect(); width = Math.max(1, rect.width); height = Math.max(1, rect.height);
     const mobile = width < 700;
@@ -346,7 +263,7 @@ export function createGardenScene(
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     pointer = null;
   };
-  const wheel = (event: WheelEvent) => { event.preventDefault(); targetDistance = THREE.MathUtils.clamp(targetDistance + event.deltaY * 0.008, 13, 21); };
+  const wheel = (event: WheelEvent) => { event.preventDefault(); targetDistance = wheelZoomDistance(targetDistance, event.deltaY, event.deltaMode, height); };
   canvas.addEventListener('pointerdown', pointerDown); canvas.addEventListener('pointermove', pointerMove);
   canvas.addEventListener('pointerup', pointerUp); canvas.addEventListener('pointercancel', pointerUp); canvas.addEventListener('wheel', wheel, { passive: false });
   const started = performance.now(); let last = started;
@@ -359,16 +276,26 @@ export function createGardenScene(
     if (dt < 0.002) return;
     const blend = reducedMotion ? 1 : 1 - Math.exp(-dt * 6);
     angle = THREE.MathUtils.lerp(angle, targetAngle, blend); elevation = THREE.MathUtils.lerp(elevation, targetElevation, blend);
-    distance = THREE.MathUtils.lerp(distance, targetDistance, blend); currentScale = THREE.MathUtils.lerp(currentScale, stageScale, blend);
-    tree.scale.setScalar(currentScale);
+    distance = THREE.MathUtils.lerp(distance, targetDistance, blend);
     const mobile = width < 700;
     const targetX = 0.1;
-    const targetY = mobile ? 2.9 : 2.6;
-    const framingDistance = distance * (mobile ? 1.28 : 1);
-    camera.position.set(targetX + Math.sin(angle) * framingDistance, 5.4 + elevation * 8, Math.cos(angle) * framingDistance);
+    const compactPreview = height < 450;
+    const visibleHeight = colonized.getStats().visibleHeight;
+    focusY = THREE.MathUtils.lerp(focusY, Math.max(0.3, visibleHeight * 0.48), blend);
+    const targetY = focusY;
+    const previewHeight = 6.6 * treeSettings.height + treeSettings.leafSize * 0.6;
+    const previewWidth = 5.6 * treeSettings.spread + treeSettings.leafSize * 0.6;
+    const fittedDistance = Math.max(previewHeight, previewWidth / camera.aspect) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.16;
+    const framingDistance = compactPreview ? fittedDistance * distance / DEFAULT_CAMERA_DISTANCE
+      : distance * (mobile ? 1.28 : 1) * Math.max(1, treeSettings.height, treeSettings.spread * 0.9);
+    const cameraHeight = targetY + framingDistance * 0.17;
+    camera.position.set(targetX + Math.sin(angle) * framingDistance, cameraHeight + elevation * 8, Math.cos(angle) * framingDistance);
     camera.lookAt(targetX, targetY, 0);
     if (!reducedMotion) { windTime.value += dt; motes.rotation.y = Math.sin((now - started) / 20000) * 0.12; tree.rotation.z = Math.sin((now - started) / 3500) * 0.0025; }
     else tree.rotation.z = 0;
+    const shadowScale = THREE.MathUtils.clamp(visibleHeight / (6.6 * treeSettings.height), 0.08, 1);
+    shadow.scale.set(shadowScale * treeSettings.spread, shadowScale * treeSettings.spread, 1);
+    shadowMaterial.opacity = 0.1 + shadowScale * 0.24;
     renderer.render(scene, camera);
     if (sampleFrames < 120 && now - started > 1500) { frameSample += dt; sampleFrames++; }
     if (sampleFrames === 120 && !resolutionAdjusted) {
@@ -380,11 +307,14 @@ export function createGardenScene(
   options.onReady?.();
 
   return {
-    setPreviewStage(stage) { stageScale = { young: 0.48, growing: 0.75, mature: 1 }[stage]; },
+    setGrowth(progress) { growth = Number.isFinite(progress) ? THREE.MathUtils.clamp(progress, 0, 1) : 1; colonized.setGrowth(growth); },
+    getTreeStats() { return colonized.getStats(); },
+    setTreeSettings(settings) { treeSettings = readTreeSettings(settings); colonized.setSettings(treeSettings); },
     setReducedMotion(value) { reducedMotion = value; },
-    resetView() { targetAngle = 0.1; targetElevation = 0; targetDistance = 16.5; },
+    resetView() { targetAngle = 0.1; targetElevation = 0; targetDistance = DEFAULT_CAMERA_DISTANCE; },
     dispose() {
       disposed = true; cancelAnimationFrame(frame); observer.disconnect();
+      scene.remove(tree); colonized.dispose();
       canvas.removeEventListener('pointerdown', pointerDown); canvas.removeEventListener('pointermove', pointerMove);
       canvas.removeEventListener('pointerup', pointerUp); canvas.removeEventListener('pointercancel', pointerUp); canvas.removeEventListener('wheel', wheel);
       const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();

@@ -1,4 +1,5 @@
 const paths = {
+  tree: '<path d="M12 21V9m0 6-5-4m5 1 5-5M7 11V6m10 1V3M12 9l-3-4"/><path d="M8 21h8"/>',
   leaf: '<path d="M19.5 4.5c-7-2-14 2-14 8a6 6 0 0 0 6 6c6 0 10-7 8-14Z"/><path d="M4 21 15 10M8 17l-1-5m5 1 5 1"/>',
   calendar: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4m8-4v4M4 11h16m-11 4h.01M12 15h.01M16 15h.01M8 18h.01M12 18h.01"/>',
   book: '<path d="M5 4h13a2 2 0 0 1 2 2v14H7a3 3 0 0 1-3-3V6a2 2 0 0 1 1-2Z"/><path d="M7 4v13m-3 0h16M10 8h6m-6 4h4"/>',
